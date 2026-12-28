@@ -5,14 +5,13 @@ use clap::{ArgAction, Parser};
 use core::fmt;
 use glob_match::{glob_match, glob_match_with_captures};
 use std::{
-    env::{self, temp_dir},
+    env,
     fmt::Display,
     fs,
     io::Write,
     num::NonZeroUsize,
-    ops::Deref,
     path::{Path, PathBuf},
-    process::{Command, ExitCode, Stdio},
+    process::ExitCode,
     time::Duration,
 };
 
@@ -62,9 +61,9 @@ struct PairedOpts {
     #[arg(short = 'd', long = "dump")]
     path_to_dump: Option<PathBuf>,
 
-    /// generate gnuplot graphs for each test (requires --dump [path] to be specified)
-    #[arg(long = "gnuplot")]
-    gnuplot: bool,
+    /// generate SVG plots for each test (requires --dump [path] to be specified)
+    #[arg(long = "plot")]
+    plot: bool,
 
     /// seed for the random number generator or omit to use a random seed
     #[arg(long = "seed")]
@@ -311,6 +310,7 @@ mod paired_test {
         child::ChildHandle,
         cli::reporting::{report_system_time_bias, BenchmarkProgress},
         commpage::{Commpage, Role},
+        plot,
         protocol::{ListBenchmarksResult, RunBenchmarkResult},
     };
     use fs::File;
@@ -345,7 +345,7 @@ mod paired_test {
             time,
             filter_outliers,
             path_to_dump,
-            gnuplot,
+            plot,
             noise_threshold,
             fail_fast,
             significant_only,
@@ -413,8 +413,8 @@ mod paired_test {
                 fs::create_dir_all(path)?;
             }
         }
-        if gnuplot && path_to_dump.is_none() && !quiet {
-            eprintln!("warn: --gnuplot requires -d to be specified. No plots will be generated")
+        if plot && path_to_dump.is_none() && !quiet {
+            eprintln!("warn: --plot requires -d to be specified. No plots will be generated")
         }
 
         let mut sample_dumps = vec![];
@@ -575,7 +575,7 @@ mod paired_test {
             }
         }
 
-        if gnuplot && !sample_dumps.is_empty() {
+        if plot && !sample_dumps.is_empty() {
             generate_plots(sample_dumps.as_slice())?;
         }
 
@@ -657,50 +657,11 @@ mod paired_test {
     }
 
     fn generate_plots(sample_dumps: &[PathBuf]) -> Result<()> {
-        let gnuplot_file = AutoDelete(temp_dir().join("tango-plot.gnuplot"));
-        fs::write(&*gnuplot_file, include_bytes!("plot.gnuplot"))?;
-        let gnuplot_file_str = gnuplot_file.to_str().unwrap();
-
         for input in sample_dumps {
-            let csv_input = input.to_str().unwrap();
-            let svg_path = input.with_extension("svg");
-            let cmd = Command::new("gnuplot")
-                .args([
-                    "-c",
-                    gnuplot_file_str,
-                    csv_input,
-                    svg_path.to_str().unwrap(),
-                ])
-                .stdin(Stdio::null())
-                .stdout(Stdio::inherit())
-                .stderr(Stdio::inherit())
-                .status()
-                .context("Failed to execute gnuplot")?;
-
-            if !cmd.success() {
-                bail!("gnuplot command failed");
-            }
+            plot::render_csv(input, &input.with_extension("svg"))
+                .with_context(|| format!("Unable to render plot for {}", input.display()))?;
         }
         Ok(())
-    }
-}
-
-// Automatically removes a file when goes out of scope
-struct AutoDelete(PathBuf);
-
-impl Deref for AutoDelete {
-    type Target = PathBuf;
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-
-impl Drop for AutoDelete {
-    fn drop(&mut self) {
-        if let Err(e) = fs::remove_file(&self.0) {
-            eprintln!("Failed to delete file {}: {}", self.0.display(), e);
-        }
     }
 }
 

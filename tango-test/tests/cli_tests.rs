@@ -107,25 +107,13 @@ fn compare_with_stripped_prefixes() {
     .assert_stdout_match("compression {..} [ {..} ... {..} ]{..}\n");
 }
 
-fn gnuplot_available() -> bool {
-    Command::new("gnuplot")
-        .arg("--version")
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false)
-}
-
-/// When passed --gnuplot and -d, the benchmark harness should produce SVG plot files.
+/// When passed --plot and -d, the benchmark harness should produce SVG plot files.
 #[test]
-fn gnuplot_produces_svg() {
-    if !gnuplot_available() {
-        eprintln!("skipping test: gnuplot not installed");
-        return;
-    }
+fn plot_produces_svg() {
     let tmp_dir = TempDir::new().unwrap();
 
     let dump_path = tmp_dir.path().to_str().unwrap();
-    Cmd::run(SLEEP_10, &["compare", "-d", dump_path, "--gnuplot"]).assert_success();
+    Cmd::run(SLEEP_10, &["compare", "-d", dump_path, "--plot"]).assert_success();
 
     let all_files = fs::read_dir(&tmp_dir)
         .unwrap()
