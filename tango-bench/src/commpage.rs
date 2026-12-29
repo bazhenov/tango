@@ -5,7 +5,7 @@
 //! to synchronize lock-step execution. Measurement data flows via JSON-RPC responses,
 //! not through the commpage.
 
-use shared_memory::{Shmem, ShmemConf};
+use shmem_providers::{ShMem, ShMemId, ShMemProvider};
 use std::{
     mem::size_of,
     ops::{Deref, DerefMut},
@@ -147,49 +147,68 @@ impl Role {
     }
 }
 
+/// Shared memory provider which allows to open a region in another process by its id only.
+///
+/// [`shmem_providers::StdShMemProvider`] is not used because on macOS it requires a separate
+/// shmem server.
+#[cfg(unix)]
+type Provider = shmem_providers::UnixShMemProvider;
+#[cfg(windows)]
+type Provider = shmem_providers::Win32ShMemProvider;
+
+/// Maximum length of the OS identifier of a shared memory region
+const MAX_OS_ID_LEN: usize = 19;
+
 /// Handle to a commpage backed by shared memory.
 pub struct Commpage {
-    shmem: Shmem,
+    shmem: <Provider as ShMemProvider>::ShMem,
+    id: ShMemId,
 }
 
 impl Commpage {
     /// Create a new commpage with a unique OS name. Initializes header and both cursors.
     pub fn create() -> Result<Self, CommpageError> {
-        let shmem = ShmemConf::new()
-            .size(size_of::<CommpageLayout>())
-            .create()
+        let shmem = Provider::new()
+            .and_then(|mut p| p.new_shmem(size_of::<CommpageLayout>()))
             .map_err(CommpageError::Shmem)?;
+        let id = shmem.id();
 
-        let layout = unsafe { &mut *(shmem.as_ptr() as *mut CommpageLayout) };
-        layout.init();
+        let mut commpage = Commpage { shmem, id };
+        commpage.layout_mut().init();
 
-        Ok(Commpage { shmem })
+        Ok(commpage)
     }
 
     /// Open an existing commpage by its OS identifier. Validates magic and version.
     pub fn open(name: &str) -> Result<Self, CommpageError> {
-        let shmem = ShmemConf::new()
-            .os_id(name)
-            .open()
+        if name.is_empty() || name.len() > MAX_OS_ID_LEN {
+            return Err(CommpageError::BadOsId(name.to_string()));
+        }
+        let id = ShMemId::from_string(name);
+        let shmem = Provider::new()
+            .and_then(|mut p| p.shmem_from_id_and_size(id, size_of::<CommpageLayout>()))
             .map_err(CommpageError::Shmem)?;
 
-        let layout = unsafe { &*(shmem.as_ptr() as *const CommpageLayout) };
-        layout.validate()?;
+        let commpage = Commpage { shmem, id };
+        commpage.layout().validate()?;
 
-        Ok(Commpage { shmem })
+        Ok(commpage)
     }
 
     /// Get the OS identifier for this shared memory region.
     pub fn os_id(&self) -> &str {
-        self.shmem.get_os_id()
+        self.id.as_str()
     }
 
     fn layout(&self) -> &CommpageLayout {
-        unsafe { &*(self.shmem.as_ptr() as *const CommpageLayout) }
+        // SAFETY: region is at least `size_of::<CommpageLayout>()` bytes (checked by `as_ptr_of()`)
+        // and page-aligned, which is enough for `CommpageLayout` alignment
+        unsafe { &*self.shmem.as_ptr_of::<CommpageLayout>().unwrap() }
     }
 
     fn layout_mut(&mut self) -> &mut CommpageLayout {
-        unsafe { &mut *(self.shmem.as_ptr() as *mut CommpageLayout) }
+        // SAFETY: see `layout()`
+        unsafe { &mut *self.shmem.as_mut_ptr_of::<CommpageLayout>().unwrap() }
     }
 
     /// Advance this role's cursor after completing a sample.
@@ -260,7 +279,10 @@ impl Commpage {
 #[derive(Debug, Error)]
 pub enum CommpageError {
     #[error("shared memory error: {0}")]
-    Shmem(shared_memory::ShmemError),
+    Shmem(shmem_providers::Error),
+
+    #[error("invalid shared memory id: {0:?}")]
+    BadOsId(String),
 
     #[error("invalid commpage magic number")]
     BadMagic,
