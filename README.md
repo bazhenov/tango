@@ -160,7 +160,7 @@ There are several arguments you can pass to the `compare` command to change it b
   - `-f` – filter benchmarks by name. Glob patterns are supported (eg. `*/bench_name/{2,4,8}/**`)
   - `--strip-candidate`, `--strip-baseline` – include only candidate/baseline benchmarks matching a glob pattern and strip the pattern's literal prefix and suffix from their names (eg. `my/**` turns `my/a` into `a`, `**/my` turns `a/my` into `a`). This allows comparing two benchmarks defined in the same executable (see below)
   - `-d [path]` – dump CSV with raw samples in a given directory
-  - `--gnuplot` – generate plot for each benchmark (requires gnuplot to be installed)
+  - `--plot` – generate SVG plot for each benchmark (requires `-d` to be specified)
   - `-o`, `--filter-outliers` – additionally filter outliers
   - `-p`, `--parallel` - run base/candidate functions in 2 different threads instead of interleaving in a single thread
   - `--noise-threshold` – consider benchmark differences below this percentage as noise (default: 0.5%)

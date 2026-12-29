@@ -16,6 +16,7 @@ pub mod child;
 pub mod cli;
 pub mod commpage;
 pub mod platform;
+mod plot;
 pub mod protocol;
 pub mod worker;
 
